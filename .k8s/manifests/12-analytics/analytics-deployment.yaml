@@ -1,0 +1,107 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics
+  namespace: unlkd
+  labels:
+    app.kubernetes.io/name: analytics
+    app.kubernetes.io/instance: supabase
+    app.kubernetes.io/component: analytics
+    app.kubernetes.io/part-of: supabase
+    app.kubernetes.io/managed-by: kubernetes
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: analytics
+      app.kubernetes.io/instance: supabase
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: analytics
+        app.kubernetes.io/instance: supabase
+        app.kubernetes.io/component: analytics
+        app.kubernetes.io/part-of: supabase
+    spec:
+      serviceAccountName: analytics
+      securityContext: {}
+      initContainers:
+        - name: init-db
+          image: postgres:15-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DB_HOST
+              value: "db"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: username
+            - name: DB_PORT
+              value: "54322"
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              until pg_isready -h $(DB_HOST) -p $(DB_PORT) -U $(DB_USER); do
+              echo "Waiting for database to start..."
+              sleep 2
+              done
+            - echo "Database is ready"
+      containers:
+        - name: analytics
+          securityContext: {}
+          image: "supabase/logflare:latest"
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: LOGFLARE_NODE_HOST
+              value: "127.0.0.1"
+            - name: DB_HOSTNAME
+              value: "db"
+            - name: DB_USERNAME
+              value: "supabase_admin"
+            - name: DB_PORT
+              value: "54322"
+            - name: DB_DRIVER
+              value: "postgresql"
+            - name: DB_SCHEMA
+              value: "_analytics"
+            - name: LOGFLARE_SINGLE_TENANT
+              value: "true"
+            - name: LOGFLARE_SUPABASE_MODE
+              value: "true"
+            - name: FEATURE_FLAG_OVERRIDE
+              value: "multibackend=true"
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: password
+            - name: DB_PASSWORD_ENC
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: password_encoded
+            - name: DB_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: database
+            - name: LOGFLARE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-analytics
+                  key: apiKey
+            - name: POSTGRES_BACKEND_URL
+              value: "$(DB_DRIVER)://$(DB_USERNAME):$(DB_PASSWORD_ENC)@$(DB_HOSTNAME):$(DB_PORT)/$(DB_DATABASE)"
+            - name: POSTGRES_BACKEND_SCHEMA
+              value: "$(DB_SCHEMA)"
+            - name: LOGFLARE_FEATURE_FLAG_OVERRIDE
+              value: "$(FEATURE_FLAG_OVERRIDE)"
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+          resources: {}
+      nodeSelector: {}
+      tolerations: []
+      affinity: {}

@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: functions
+  namespace: unlkd
+  labels:
+    app.kubernetes.io/name: functions
+    app.kubernetes.io/instance: supabase
+    app.kubernetes.io/component: functions
+    app.kubernetes.io/part-of: supabase
+    app.kubernetes.io/managed-by: kubernetes
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: functions
+      app.kubernetes.io/instance: supabase
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: functions
+        app.kubernetes.io/instance: supabase
+        app.kubernetes.io/component: functions
+        app.kubernetes.io/part-of: supabase
+    spec:
+      serviceAccountName: functions
+      securityContext: {}
+      containers:
+        - name: functions
+          securityContext: {}
+          image: "supabase/edge-runtime:latest"
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DB_HOSTNAME
+              value: "db"
+            - name: DB_USERNAME
+              value: "supabase_functions_admin"
+            - name: DB_PORT
+              value: "54322"
+            - name: DB_DRIVER
+              value: "postgresql"
+            - name: DB_SSL
+              value: "disable"
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: password
+            - name: DB_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: database
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: secret
+            - name: ANON_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: anonKey
+            - name: SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: serviceKey
+          ports:
+            - name: http
+              containerPort: 9000
+              protocol: TCP
+          resources: {}
+      nodeSelector: {}
+      tolerations: []
+      affinity: {}

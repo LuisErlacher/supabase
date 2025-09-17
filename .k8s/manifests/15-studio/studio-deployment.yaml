@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supabase-studio
+  namespace: unlkd
+  labels:
+    app.kubernetes.io/name: supabase
+    app.kubernetes.io/instance: supabase
+    app.kubernetes.io/component: studio
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: supabase
+      app.kubernetes.io/instance: supabase
+      app.kubernetes.io/component: studio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: supabase
+        app.kubernetes.io/instance: supabase
+        app.kubernetes.io/component: studio
+    spec:
+      serviceAccountName: supabase-studio
+      containers:
+        - name: studio
+          image: supabase/studio:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: STUDIO_DEFAULT_ORGANIZATION
+              value: "DigiLife"
+            - name: STUDIO_DEFAULT_PROJECT
+              value: "DigiLife Project"
+            - name: STUDIO_PORT
+              value: "3000"
+            - name: SUPABASE_PUBLIC_URL
+              value: "http://supabase.digiworker.com.br"
+            - name: NEXT_PUBLIC_ENABLE_LOGS
+              value: "true"
+            - name: NEXT_ANALYTICS_BACKEND_PROVIDER
+              value: "postgres"
+            - name: SUPABASE_URL
+              value: "http://supabase-kong:8000"
+            - name: STUDIO_PG_META_URL
+              value: "http://supabase-meta:8080"
+            - name: SUPABASE_ANON_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: anonKey
+            - name: SUPABASE_SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: serviceKey
+            - name: LOGFLARE_URL
+              value: "http://supabase-analytics:4000"
+            - name: LOGFLARE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-analytics
+                  key: apiKey
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi

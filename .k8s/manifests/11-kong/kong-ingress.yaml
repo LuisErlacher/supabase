@@ -1,0 +1,26 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kong
+  namespace: unlkd
+  labels:
+    app.kubernetes.io/name: kong
+    app.kubernetes.io/instance: supabase
+    app.kubernetes.io/component: kong
+    app.kubernetes.io/part-of: supabase
+    app.kubernetes.io/managed-by: kubernetes
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: supabase.digiworker.com.br
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: kong
+                port:
+                  number: 8000

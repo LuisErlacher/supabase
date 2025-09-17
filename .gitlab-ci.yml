@@ -1,0 +1,296 @@
+# GitLab CI/CD Pipeline para Deploy Automatizado no Portainer
+# Utiliza imagens oficiais do Supabase sem necessidade de build
+# Integrado com Traefik e rede DigiworkerNet
+
+variables:
+  # Configuração do Portainer
+  PORTAINER_URL: "containers.digiworker.com.br"
+
+  # Nome da stack no Portainer
+  STACK_NAME_STAGING: "supabase-staging"
+  STACK_NAME_PRODUCTION: "supabase-production"
+
+  # Docker Compose file otimizado para Portainer
+  COMPOSE_FILE: "infra/docker/portainer/supabase-stack.yaml"
+
+  # Domínios para Traefik
+  DOMAIN_STAGING: "supabase-staging.digiworker.com.br"
+  DOMAIN_PRODUCTION: "supabase.digiworker.com.br"
+
+stages:
+  - validate
+  - deploy-staging
+  - deploy-production
+  - rollback
+
+# Template para jobs que precisam do Docker e Portainer API
+.docker_job:
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  before_script:
+    - apk add --no-cache curl jq yq git
+    - docker --version
+
+# Validação do Docker Compose e configurações
+validate:compose:
+  extends: .docker_job
+  stage: validate
+  script:
+    - echo "Validando sintaxe do Docker Compose..."
+    - |
+      if [ -f "${COMPOSE_FILE}" ]; then
+        echo "✅ Arquivo compose encontrado: ${COMPOSE_FILE}"
+        # Validar estrutura YAML
+        yq eval '.' ${COMPOSE_FILE} > /dev/null || {
+          echo "❌ Erro na sintaxe YAML"
+          exit 1
+        }
+        echo "✅ Sintaxe YAML válida"
+      else
+        echo "❌ Arquivo ${COMPOSE_FILE} não encontrado"
+        exit 1
+      fi
+
+    - echo "Verificando configuração de rede DigiworkerNet..."
+    - |
+      if yq eval '.networks.DigiworkerNet.external' ${COMPOSE_FILE} | grep -q true; then
+        echo "✅ Rede DigiworkerNet configurada corretamente"
+      else
+        echo "❌ Rede DigiworkerNet não está configurada como externa"
+        exit 1
+      fi
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# Deploy para Staging (branch develop)
+deploy:staging:
+  extends: .docker_job
+  stage: deploy-staging
+  environment:
+    name: staging
+    url: https://${DOMAIN_STAGING}
+  script:
+    - echo "🚀 Iniciando deploy para Staging..."
+
+    # Preparar variáveis de ambiente para staging
+    - |
+      cat > env_vars.json << EOF
+      [
+        {"name": "SUPABASE_DOMAIN", "value": "${DOMAIN_STAGING}"},
+        {"name": "POSTGRES_PASSWORD", "value": "${STAGING_POSTGRES_PASSWORD}"},
+        {"name": "JWT_SECRET", "value": "${STAGING_JWT_SECRET}"},
+        {"name": "ANON_KEY", "value": "${STAGING_ANON_KEY}"},
+        {"name": "SERVICE_ROLE_KEY", "value": "${STAGING_SERVICE_ROLE_KEY}"},
+        {"name": "DASHBOARD_USERNAME", "value": "${STAGING_DASHBOARD_USERNAME:-supabase}"},
+        {"name": "DASHBOARD_PASSWORD", "value": "${STAGING_DASHBOARD_PASSWORD}"},
+        {"name": "SITE_URL", "value": "https://studio.${DOMAIN_STAGING}"},
+        {"name": "STUDIO_DEFAULT_ORGANIZATION", "value": "staging"},
+        {"name": "STUDIO_DEFAULT_PROJECT", "value": "staging-project"},
+        {"name": "LOGFLARE_API_KEY", "value": "${STAGING_LOGFLARE_API_KEY}"},
+        {"name": "LOGFLARE_PRIVATE_ACCESS_TOKEN", "value": "${STAGING_LOGFLARE_TOKEN}"},
+        {"name": "SMTP_HOST", "value": "${STAGING_SMTP_HOST:-smtp.gmail.com}"},
+        {"name": "SMTP_PORT", "value": "${STAGING_SMTP_PORT:-587}"},
+        {"name": "SMTP_ADMIN_EMAIL", "value": "${STAGING_SMTP_ADMIN_EMAIL:-}"},
+        {"name": "SMTP_ADMIN_PASSWORD", "value": "${STAGING_SMTP_ADMIN_PASSWORD:-}"},
+        {"name": "OPENAI_API_KEY", "value": "${STAGING_OPENAI_API_KEY:-}"}
+      ]
+      EOF
+
+    # Deploy via Portainer API usando Git deployment
+    - |
+      echo "Configurando deploy via Git no Portainer..."
+
+      # Verificar se a stack já existe
+      STACK_EXISTS=$(curl -s -H "X-API-Key: ${PORTAINER_TOKEN}" \
+        "https://${PORTAINER_URL}/api/stacks" | \
+        jq -r ".[] | select(.Name==\"${STACK_NAME_STAGING}\") | .Id")
+
+      if [ -z "$STACK_EXISTS" ]; then
+        echo "Criando nova stack via Git..."
+        curl -X POST "https://${PORTAINER_URL}/api/stacks?type=3&method=repository&endpointId=${PORTAINER_ENDPOINT_ID}" \
+          -H "X-API-Key: ${PORTAINER_TOKEN}" \
+          -H "Content-Type: application/json" \
+          -d "{
+            \"name\": \"${STACK_NAME_STAGING}\",
+            \"repositoryURL\": \"${CI_PROJECT_URL}.git\",
+            \"repositoryReferenceName\": \"refs/heads/${CI_COMMIT_BRANCH}\",
+            \"composeFilePathInRepository\": \"${COMPOSE_FILE}\",
+            \"repositoryAuthentication\": true,
+            \"repositoryUsername\": \"gitlab-ci-token\",
+            \"repositoryPassword\": \"${CI_JOB_TOKEN}\",
+            \"env\": $(cat env_vars.json)
+          }"
+      else
+        echo "Atualizando stack existente via Git Pull..."
+        curl -X PUT "https://${PORTAINER_URL}/api/stacks/${STACK_EXISTS}/git/redeploy?endpointId=${PORTAINER_ENDPOINT_ID}" \
+          -H "X-API-Key: ${PORTAINER_TOKEN}" \
+          -H "Content-Type: application/json" \
+          -d "{
+            \"repositoryReferenceName\": \"refs/heads/${CI_COMMIT_BRANCH}\",
+            \"repositoryAuthentication\": true,
+            \"repositoryUsername\": \"gitlab-ci-token\",
+            \"repositoryPassword\": \"${CI_JOB_TOKEN}\",
+            \"env\": $(cat env_vars.json),
+            \"prune\": false,
+            \"pullImage\": true
+          }"
+      fi
+
+    - echo "✅ Deploy para Staging concluído!"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+  needs:
+    - validate:compose
+
+# Deploy para Produção (branch master/main)
+deploy:production:
+  extends: .docker_job
+  stage: deploy-production
+  environment:
+    name: production
+    url: https://${DOMAIN_PRODUCTION}
+  when: manual  # Requer aprovação manual
+  script:
+    - echo "🚀 Iniciando deploy para Produção..."
+
+    # Preparar variáveis de ambiente para produção
+    - |
+      cat > env_vars.json << EOF
+      [
+        {"name": "SUPABASE_DOMAIN", "value": "${DOMAIN_PRODUCTION}"},
+        {"name": "POSTGRES_PASSWORD", "value": "${PROD_POSTGRES_PASSWORD}"},
+        {"name": "JWT_SECRET", "value": "${PROD_JWT_SECRET}"},
+        {"name": "ANON_KEY", "value": "${PROD_ANON_KEY}"},
+        {"name": "SERVICE_ROLE_KEY", "value": "${PROD_SERVICE_ROLE_KEY}"},
+        {"name": "DASHBOARD_USERNAME", "value": "${PROD_DASHBOARD_USERNAME:-supabase}"},
+        {"name": "DASHBOARD_PASSWORD", "value": "${PROD_DASHBOARD_PASSWORD}"},
+        {"name": "SITE_URL", "value": "https://studio.${DOMAIN_PRODUCTION}"},
+        {"name": "STUDIO_DEFAULT_ORGANIZATION", "value": "production"},
+        {"name": "STUDIO_DEFAULT_PROJECT", "value": "production-project"},
+        {"name": "LOGFLARE_API_KEY", "value": "${PROD_LOGFLARE_API_KEY}"},
+        {"name": "LOGFLARE_PRIVATE_ACCESS_TOKEN", "value": "${PROD_LOGFLARE_TOKEN}"},
+        {"name": "SMTP_HOST", "value": "${PROD_SMTP_HOST:-smtp.gmail.com}"},
+        {"name": "SMTP_PORT", "value": "${PROD_SMTP_PORT:-587}"},
+        {"name": "SMTP_ADMIN_EMAIL", "value": "${PROD_SMTP_ADMIN_EMAIL:-}"},
+        {"name": "SMTP_ADMIN_PASSWORD", "value": "${PROD_SMTP_ADMIN_PASSWORD:-}"},
+        {"name": "OPENAI_API_KEY", "value": "${PROD_OPENAI_API_KEY:-}"},
+        {"name": "NODE_ENV", "value": "production"}
+      ]
+      EOF
+
+    # Deploy via Portainer API usando Git deployment
+    - |
+      echo "Configurando deploy via Git no Portainer..."
+
+      # Verificar se a stack já existe
+      STACK_EXISTS=$(curl -s -H "X-API-Key: ${PORTAINER_TOKEN}" \
+        "https://${PORTAINER_URL}/api/stacks" | \
+        jq -r ".[] | select(.Name==\"${STACK_NAME_PRODUCTION}\") | .Id")
+
+      if [ -z "$STACK_EXISTS" ]; then
+        echo "Criando nova stack via Git..."
+        curl -X POST "https://${PORTAINER_URL}/api/stacks?type=3&method=repository&endpointId=${PORTAINER_ENDPOINT_ID}" \
+          -H "X-API-Key: ${PORTAINER_TOKEN}" \
+          -H "Content-Type: application/json" \
+          -d "{
+            \"name\": \"${STACK_NAME_PRODUCTION}\",
+            \"repositoryURL\": \"${CI_PROJECT_URL}.git\",
+            \"repositoryReferenceName\": \"refs/heads/${CI_COMMIT_BRANCH}\",
+            \"composeFilePathInRepository\": \"${COMPOSE_FILE}\",
+            \"repositoryAuthentication\": true,
+            \"repositoryUsername\": \"gitlab-ci-token\",
+            \"repositoryPassword\": \"${CI_JOB_TOKEN}\",
+            \"env\": $(cat env_vars.json),
+            \"autoUpdate\": {
+              \"interval\": \"5m\",
+              \"webhook\": \"${PORTAINER_WEBHOOK_URL:-}\"
+            }
+          }"
+      else
+        echo "Atualizando stack existente via Git Pull..."
+        curl -X PUT "https://${PORTAINER_URL}/api/stacks/${STACK_EXISTS}/git/redeploy?endpointId=${PORTAINER_ENDPOINT_ID}" \
+          -H "X-API-Key: ${PORTAINER_TOKEN}" \
+          -H "Content-Type: application/json" \
+          -d "{
+            \"repositoryReferenceName\": \"refs/heads/${CI_COMMIT_BRANCH}\",
+            \"repositoryAuthentication\": true,
+            \"repositoryUsername\": \"gitlab-ci-token\",
+            \"repositoryPassword\": \"${CI_JOB_TOKEN}\",
+            \"env\": $(cat env_vars.json),
+            \"prune\": false,
+            \"pullImage\": true
+          }"
+      fi
+
+    # Aguardar serviços ficarem saudáveis
+    - |
+      echo "Aguardando serviços ficarem saudáveis..."
+      sleep 30  # Aguardar inicial para os serviços iniciarem
+
+      # Verificar saúde dos endpoints principais
+      echo "Verificando endpoints..."
+      curl -f -s -o /dev/null -w "%{http_code}" https://${DOMAIN_PRODUCTION} || echo "API Gateway ainda iniciando..."
+      curl -f -s -o /dev/null -w "%{http_code}" https://studio.${DOMAIN_PRODUCTION} || echo "Studio ainda iniciando..."
+
+    - echo "✅ Deploy para Produção concluído!"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs:
+    - validate:compose
+
+# Rollback manual
+rollback:production:
+  extends: .docker_job
+  stage: rollback
+  environment:
+    name: production
+  when: manual
+  script:
+    - echo "⏪ Iniciando rollback da produção..."
+
+    # Obter ID da stack
+    - |
+      STACK_ID=$(curl -s -H "X-API-Key: ${PORTAINER_TOKEN}" \
+        "https://${PORTAINER_URL}/api/stacks" | \
+        jq -r ".[] | select(.Name==\"${STACK_NAME_PRODUCTION}\") | .Id")
+
+    # Fazer rollback para versão anterior (re-deploy da stack)
+    - |
+      curl -X POST "https://${PORTAINER_URL}/api/stacks/${STACK_ID}/redeploy?endpointId=${PORTAINER_ENDPOINT_ID}" \
+        -H "X-API-Key: ${PORTAINER_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d '{"pullImage": true}'
+
+    - echo "✅ Rollback concluído!"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# Job para limpeza de recursos não utilizados
+cleanup:resources:
+  extends: .docker_job
+  stage: .post
+  when: manual
+  script:
+    - echo "🧹 Limpando recursos não utilizados..."
+
+    # Executar limpeza via Portainer API
+    - |
+      curl -X POST "https://${PORTAINER_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID}/docker/images/prune" \
+        -H "X-API-Key: ${PORTAINER_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d '{"filters": {"dangling": ["true"]}}'
+
+      curl -X POST "https://${PORTAINER_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID}/docker/volumes/prune" \
+        -H "X-API-Key: ${PORTAINER_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d '{}'
+
+    - echo "✅ Limpeza concluída!"
+  rules:
+    - when: manual

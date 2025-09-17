@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vector
+  namespace: unlkd
+  labels:
+    app.kubernetes.io/name: vector
+    app.kubernetes.io/instance: supabase
+    app.kubernetes.io/component: vector
+    app.kubernetes.io/part-of: supabase
+    app.kubernetes.io/managed-by: kubernetes
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vector
+      app.kubernetes.io/instance: supabase
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vector
+        app.kubernetes.io/instance: supabase
+        app.kubernetes.io/component: vector
+        app.kubernetes.io/part-of: supabase
+    spec:
+      serviceAccountName: vector
+      securityContext: {}
+      containers:
+        - name: vector
+          securityContext: {}
+          image: "timberio/vector:latest"
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ANALYTICS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-analytics
+                  key: apiKey
+          ports:
+            - name: http
+              containerPort: 9001
+              protocol: TCP
+          volumeMounts:
+            - name: vector-config
+              mountPath: /etc/vector
+              readOnly: true
+          resources: {}
+      volumes:
+        - name: vector-config
+          configMap:
+            name: supabase-vector-config
+      nodeSelector: {}
+      tolerations: []
+      affinity: {}

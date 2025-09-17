@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: Supabase-unlkd
+spec:
+  destination:
+    namespace: 'unlkd'
+    server: 'https://kubernetes.default.svc'
+  source:
+    path: 'supabase-kubernetes/charts/supabase'
+    repoURL: git@git.unlkd.co:digiworker/supabase.git
+    targetRevision: HEAD
+    helm:
+      valueFiles:
+        - values.yaml
+  sources: []
+  project: unlkd
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+      enabled: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 2
+      backoff:
+        duration: 5s
+        maxDuration: 3m0s
+        factor: 2

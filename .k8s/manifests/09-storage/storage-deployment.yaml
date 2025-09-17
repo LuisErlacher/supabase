@@ -1,0 +1,152 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supabase-storage
+  namespace: unlkd
+  labels:
+    app.kubernetes.io/name: supabase
+    app.kubernetes.io/instance: supabase
+    app.kubernetes.io/component: storage
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: supabase
+      app.kubernetes.io/instance: supabase
+      app.kubernetes.io/component: storage
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: supabase
+        app.kubernetes.io/instance: supabase
+        app.kubernetes.io/component: storage
+    spec:
+      restartPolicy: Always
+      serviceAccountName: supabase-storage
+      initContainers:
+        - name: init-db
+          image: postgres:15-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DB_HOST
+              value: "supabase-db.unlkd.svc.cluster.local"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: username
+            - name: DB_PORT
+              value: "54322"
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              until pg_isready -h $(DB_HOST) -p $(DB_PORT) -U $(DB_USER); do
+                echo "Waiting for database to start..."
+                sleep 2
+              done
+              echo "Database is ready"
+      containers:
+        - name: supabase-storage
+          image: supabase/storage-api:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            # Database configuration
+            - name: DB_HOST
+              value: "supabase-db.unlkd.svc.cluster.local"
+            - name: DB_USER
+              value: "supabase_storage_admin"
+            - name: DB_PORT
+              value: "54322"
+            - name: DB_DRIVER
+              value: "postgres"
+            - name: DB_SSL
+              value: "disable"
+            - name: PGOPTIONS
+              value: "-c search_path=storage,public"
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: password
+            - name: DB_PASSWORD_ENC
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: password
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: database
+            - name: DATABASE_URL
+              value: "$(DB_DRIVER)://$(DB_USER):$(DB_PASSWORD_ENC)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?search_path=auth&sslmode=$(DB_SSL)"
+
+            # JWT configuration
+            - name: PGRST_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: secret
+            - name: ANON_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: anonKey
+            - name: SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: serviceKey
+
+            # Storage configuration
+            - name: FILE_SIZE_LIMIT
+              value: "52428800"
+            - name: STORAGE_BACKEND
+              value: "s3"
+            - name: FILE_STORAGE_BACKEND_PATH
+              value: "/var/lib/storage"
+            - name: TENANT_ID
+              value: "digilife"
+            - name: REGION
+              value: "local"
+            - name: GLOBAL_S3_BUCKET
+              value: "supabase-storage"
+
+            # S3/MinIO configuration
+            - name: GLOBAL_S3_ENDPOINT
+              value: "http://minio.unlkd.svc.cluster.local:9000"
+            - name: GLOBAL_S3_PROTOCOL
+              value: "http"
+            - name: GLOBAL_S3_FORCE_PATH_STYLE
+              value: "true"
+            - name: AWS_DEFAULT_REGION
+              value: "local"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-s3
+                  key: keyId
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-s3
+                  key: accessKey
+
+            # Service references
+            - name: POSTGREST_URL
+              value: "http://supabase-rest.unlkd.svc.cluster.local:3000"
+            - name: IMGPROXY_URL
+              value: "http://supabase-imgproxy.unlkd.svc.cluster.local:5001"
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          volumeMounts:
+            - mountPath: /var/lib/storage
+              name: storage-data
+          resources: {}
+      volumes:
+        - name: storage-data
+          persistentVolumeClaim:
+            claimName: supabase-storage-pvc

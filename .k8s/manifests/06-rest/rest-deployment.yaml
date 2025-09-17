@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supabase-rest
+  namespace: unlkd
+  labels:
+    app.kubernetes.io/name: supabase
+    app.kubernetes.io/instance: supabase
+    app.kubernetes.io/component: rest
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: supabase
+      app.kubernetes.io/instance: supabase
+      app.kubernetes.io/component: rest
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: supabase
+        app.kubernetes.io/instance: supabase
+        app.kubernetes.io/component: rest
+    spec:
+      serviceAccountName: supabase-rest
+      containers:
+        - name: rest
+          image: postgrest/postgrest:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          env:
+            # Database connection settings
+            - name: DB_HOST
+              value: "supabase-db"
+            - name: DB_USER
+              value: "authenticator"
+            - name: DB_PORT
+              value: "54322"
+            - name: DB_DRIVER
+              value: "postgres"
+            - name: DB_SSL
+              value: "disable"
+            # PostgREST specific settings
+            - name: PGRST_DB_SCHEMAS
+              value: "public,storage,graphql_public"
+            - name: PGRST_DB_ANON_ROLE
+              value: "anon"
+            - name: PGRST_DB_USE_LEGACY_GUCS
+              value: "false"
+            - name: PGRST_APP_SETTINGS_JWT_EXP
+              value: "3600"
+            # Database credentials from secrets
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: password
+            - name: DB_PASSWORD_ENC
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: password_encoded
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-db
+                  key: database
+            # Constructed database URI
+            - name: PGRST_DB_URI
+              value: "$(DB_DRIVER)://$(DB_USER):$(DB_PASSWORD_ENC)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=$(DB_SSL)"
+            # JWT secret from secret
+            - name: PGRST_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: secret
+            - name: PGRST_APP_SETTINGS_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: supabase-jwt
+                  key: secret

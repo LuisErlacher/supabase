@@ -1,0 +1,68 @@
+# Custom values for Supabase deployment
+secret:
+  jwt:
+    anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0"
+    serviceKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU"
+    secret: "super-secret-jwt-token-with-at-least-32-characters-long"
+  db:
+    username: "postgres"
+    password: "postgres"
+    database: "postgres"
+  analytics:
+    apiKey: "d6ec59bb963228c600a44487182b3cf3445dc63b9ca9d0d234e75bc4e67b00a9"
+  dashboard:
+    username: "admin"
+    password: "33e597b5463e58f06f1e753b4138bc59df95fbe3beee3b2b9ab77aea6505ce85"
+  s3:
+    keyId: "TA965aHPwGIRSd3MTQts"
+    accessKey: "zR05z2lgyg3aNutsspnrwsVEdrGbDLVkn9oDMzgd"
+
+# Enable database
+db:
+  enabled: true
+  image:
+    repository: supabase/postgres
+    pullPolicy: IfNotPresent
+    tag: "latest"
+  service:
+    type: ClusterIP
+    port: 54322
+  environment:
+    POSTGRES_HOST: /var/run/postgresql
+    PGPORT: "54322"
+    POSTGRES_PORT: "54322"
+    JWT_EXP: 3600
+
+# Configure other services with proper defaults
+studio:
+  enabled: true
+auth:
+  enabled: true
+rest:
+  enabled: true
+realtime:
+  enabled: true
+meta:
+  enabled: true
+storage:
+  enabled: true
+kong:
+  enabled: true
+  ingress:
+    enabled: true
+    className: "nginx"
+    annotations:
+      nginx.ingress.kubernetes.io/rewrite-target: /
+    hosts:
+      - host: supabase.dev.clients.puddi.ng
+        paths:
+          - path: /
+            pathType: Prefix
+analytics:
+  enabled: true
+vector:
+  enabled: true
+functions:
+  enabled: true
+imgproxy:
+  enabled: true

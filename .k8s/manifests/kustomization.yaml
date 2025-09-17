@@ -1,0 +1,43 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: unlkd
+
+resources:
+  # 1. Namespace
+  - 00-namespace/
+  # 2. Secrets (JWT, Database, Dashboard, Analytics, S3)
+  - 01-secrets/
+  # 3. ConfigMaps
+  - 02-configs/
+  # 4. Storage (PVC, etc.)
+  - 03-storage/
+  # 5. Core Database Service
+  - 04-database/
+  # 6. Authentication Service
+  - 05-auth/
+  # 7. REST API Service
+  - 06-rest/
+  # 8. Realtime Service
+  - 07-realtime/
+  # 9. Meta Service
+  - 08-meta/
+  # 10. Storage Service
+  - 09-storage/
+  # 11. Image Proxy Service
+  - 10-imgproxy/
+  # 12. Kong API Gateway
+  - 11-kong/
+  # 13. Analytics Service
+  - 12-analytics/
+  # 14. Vector Service
+  - 13-vector/
+  # 15. Functions Service
+  - 14-functions/
+  # 16. Studio Dashboard
+  - 15-studio/
+
+commonLabels:
+  app.kubernetes.io/name: supabase
+  app.kubernetes.io/instance: supabase
+  app.kubernetes.io/managed-by: kubectl
